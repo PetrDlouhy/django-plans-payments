@@ -1,6 +1,7 @@
 import json
 import logging
 import warnings
+from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -8,6 +9,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import models, transaction
 from django.dispatch.dispatcher import receiver
 from django.urls import reverse
+from django.utils import timezone
 from payments import PaymentStatus, PurchasedItem, RedirectNeeded
 from payments.models import BasePayment
 from payments.signals import status_changed
@@ -329,6 +331,26 @@ def change_payment_status(sender, *args, **kwargs):
         #     order.user.userplan.recurring.save()
 
 
+def renewal_payment_unsettled(user):
+    """Whether a renewal charge of ``user`` is held by the provider and may still settle.
+
+    A PayPal capture can stay PENDING for days (eCheck, risk review) while the
+    renewal task's next slot opens; charging again then takes the money twice.
+    One still unsettled after ``PLANS_PAYMENTS_RENEWAL_CLEARING_DAYS`` has failed.
+    """
+    clearing_days = getattr(settings, "PLANS_PAYMENTS_RENEWAL_CLEARING_DAYS", 21)
+    return (
+        Payment.objects.filter(
+            order__user=user,
+            autorenewed_payment=True,
+            status__in=(PaymentStatus.WAITING, PaymentStatus.INPUT, PaymentStatus.PREAUTH),
+            created__gte=timezone.now() - timedelta(days=clearing_days),
+        )
+        .exclude(transaction_id="")
+        .exists()
+    )
+
+
 @receiver(account_automatic_renewal)
 def renew_accounts(sender, user, *args, **kwargs):
     userplan = user.userplan
@@ -344,6 +366,12 @@ def renew_accounts(sender, user, *args, **kwargs):
             user.pk,
             userplan.plan_id,
             userplan.recurring.payment_provider,
+        )
+        return
+    if renewal_payment_unsettled(user):
+        logger.info(
+            "Skipping automatic renewal of user %s: the provider has not settled the previous renewal charge yet",
+            user.pk,
         )
         return
     if (

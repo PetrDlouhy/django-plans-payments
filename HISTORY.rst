@@ -3,6 +3,14 @@
 History
 -------
 
+Unreleased
+++++++++++
+* An automatic renewal is skipped while the user's previous renewal charge is
+  still held by the provider (a PayPal capture pending an eCheck or a risk
+  review). The renewal task's next slot charged again and took the money
+  twice. ``PLANS_PAYMENTS_RENEWAL_CLEARING_DAYS`` (default 21) sets how long a
+  held charge blocks renewals.
+
 2.5.0 (2026-10-09)
 ++++++++++++++++++
 * System check ``plans_payments.W001`` warns when the installed
