@@ -12,7 +12,7 @@ import contextlib
 import io
 import json
 import warnings
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from unittest import mock
 
@@ -22,6 +22,7 @@ from freezegun import freeze_time
 from model_bakery import baker
 from payments import PaymentStatus
 from plans.models import Invoice, Order, RecurringUserPlan
+from plans.tasks import autorenew_account
 
 from plans_payments import models
 from plans_payments.signals import renew_token_invalidated
@@ -1229,3 +1230,57 @@ class ReplaceRenewTokenTests(TestCase):
         models.change_payment_status("sender", instance=payment)
         recurring = RecurringUserPlan.objects.get(user_plan=userplan)
         self.assertEqual((recurring.token, recurring.token_verified), ("old-token", True))
+
+
+def hold_capture_pending(payment):
+    """Stand in for a provider that accepted the charge but has not settled it."""
+    payment.transaction_id = f"capture-{payment.pk}"
+    payment.status = PaymentStatus.WAITING
+    payment.save()
+
+
+@override_settings(
+    PLANS_AUTORENEW_SCHEDULE=[timedelta(days=1, hours=3), timedelta(days=0), timedelta(days=-1)],
+    PLANS_AUTORENEW_MAX_DAYS_AFTER_EXPIRY=timedelta(days=30),
+)
+@mock.patch.object(models.Payment, "autocomplete_with_wallet", hold_capture_pending)
+class UnsettledRenewalTests(TestCase):
+    """A renewal charge the provider holds (PayPal eCheck, risk review) can still settle."""
+
+    def setUp(self):
+        self.user = baker.make("User")
+        userplan = baker.make("UserPlan", user=self.user, expire=date(2027, 1, 1), active=True)
+        plan_pricing = baker.make("PlanPricing", plan=userplan.plan, price=12)
+        baker.make("BillingInfo", user=self.user)
+        baker.make(
+            "RecurringUserPlan",
+            user_plan=userplan,
+            payment_provider="default",
+            renewal_triggered_by=RecurringUserPlan.RENEWAL_TRIGGERED_BY.TASK,
+            amount=14,
+            currency="USD",
+            pricing=plan_pricing.pricing,
+            token="test_token",
+            token_verified=True,
+        )
+
+    def renew_on(self, day):
+        with freeze_time(datetime.combine(day, time(12), tzinfo=timezone.utc)):
+            autorenew_account()
+        return models.Payment.objects.filter(order__user=self.user, autorenewed_payment=True)
+
+    def test_held_charge_blocks_the_next_slot(self):
+        self.renew_on(date(2026, 12, 31))
+        self.assertEqual(self.renew_on(date(2027, 1, 1)).count(), 1)
+
+    def test_rejected_charge_is_retried(self):
+        self.renew_on(date(2026, 12, 31)).get().change_status(PaymentStatus.REJECTED)
+        self.assertEqual(self.renew_on(date(2027, 1, 1)).count(), 2)
+
+    def test_charge_without_provider_transaction_is_retried(self):
+        self.renew_on(date(2026, 12, 31)).update(transaction_id="")
+        self.assertEqual(self.renew_on(date(2027, 1, 1)).count(), 2)
+
+    def test_charge_held_past_the_clearing_window_is_retried(self):
+        self.renew_on(date(2026, 12, 31)).update(created=datetime(2026, 12, 10, tzinfo=timezone.utc))
+        self.assertEqual(self.renew_on(date(2027, 1, 1)).count(), 2)

@@ -38,3 +38,9 @@ To complete orders only after the confirmed payment has been committed, set `PLA
     PLANS_PAYMENTS_COMPLETE_ORDER_AFTER_COMMIT = True
 
 By default the order is completed inside the transaction that confirms the payment, so a failure while completing it (for example a lock timeout while numbering the invoice) rolls back the payment's confirmation too. For a provider that has already captured the money, such as a PayPal checkout, that leaves the buyer charged with no confirmed payment on record. With this setting the confirmed payment commits first and the order is completed right after. If completion fails, the payment stays confirmed, the exception still propagates, and the provider's next confirmation (a notification retry) completes the order.
+
+An automatic renewal is skipped while an earlier renewal charge of the same user is held by the provider (``waiting``, ``input`` or ``preauth`` with a transaction id), such as a PayPal capture pending an eCheck or a risk review. Charging again in the renewal task's next slot would take the money twice. After `PLANS_PAYMENTS_RENEWAL_CLEARING_DAYS` (21 by default) the held charge counts as failed and renewals resume.
+
+.. code-block:: python
+
+    PLANS_PAYMENTS_RENEWAL_CLEARING_DAYS = 21
