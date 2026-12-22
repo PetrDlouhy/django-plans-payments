@@ -19,8 +19,9 @@ Unreleased
   ``PLANS_PAYMENTS_RENEWAL_CLEARING_DAYS``.
 * When a held renewal charge is rejected (a PayPal eCheck denied after the last
   slot), the renewal slots skipped while it was held reopen, so the renewal
-  task retries the charge once. Requires django-plans 2.1 or newer
-  (``RecurringUserPlan.last_renewal_attempt``).
+  task retries the charge once. Requires django-plans 2.5.1 or newer: older
+  versions wrote the renewal claim back stale, so a reopened slot stayed open
+  after the retry.
 
 2.5.0 (2026-10-09)
 ++++++++++++++++++
