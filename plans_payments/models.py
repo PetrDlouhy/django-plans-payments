@@ -15,7 +15,7 @@ from payments.models import BasePayment
 from payments.signals import status_changed
 from plans.base.models import AbstractRecurringUserPlan
 from plans.contrib import get_user_language, send_template_email
-from plans.models import Order
+from plans.models import Order, RecurringUserPlan
 from plans.signals import account_automatic_renewal
 
 from .signals import renew_token_invalidated
@@ -351,6 +351,9 @@ def renewal_payment_unsettled(user):
     )
 
 
+RENEWAL_ATTEMPT_IN_PROGRESS = timedelta(hours=1)
+
+
 @receiver(status_changed, sender=Payment)
 def reopen_renewal_slots_skipped_for_rejected_charge(sender, instance, **kwargs):
     """Let the renewal task retry once a held renewal charge it waited for is rejected.
@@ -358,21 +361,25 @@ def reopen_renewal_slots_skipped_for_rejected_charge(sender, instance, **kwargs)
     Slots skipped while the charge was held have recorded their attempt, so a
     charge PayPal denies after the last slot would never be retried. Moving the
     attempt back to the charge reopens only the slots that opened after it; the
-    retry records a new attempt, so a rejected retry reopens nothing.
+    retry records a new attempt, so a rejected retry reopens nothing. An attempt
+    younger than ``RENEWAL_ATTEMPT_IN_PROGRESS`` may still be charging: reopening
+    its slot would let an overlapping task run charge the same renewal again.
     """
     if not (instance.status == PaymentStatus.REJECTED and instance.autorenewed_payment and instance.transaction_id):
         return
-    user = instance.order.user
-    if not hasattr(user, "userplan") or not hasattr(user.userplan, "recurring"):
-        return
-    recurring = user.userplan.recurring
+    user_id = instance.order.user_id
+    recurring = RecurringUserPlan.objects.filter(user_plan__user_id=user_id).first()
     if (
-        recurring.last_renewal_attempt is None
+        recurring is None
+        or recurring.last_renewal_attempt is None
         or recurring.last_renewal_attempt <= instance.created
-        or Payment.objects.filter(order__user=user, autorenewed_payment=True, created__gt=instance.created).exists()
+        or recurring.last_renewal_attempt > timezone.now() - RENEWAL_ATTEMPT_IN_PROGRESS
+        or Payment.objects.filter(
+            order__user_id=user_id, autorenewed_payment=True, created__gt=instance.created
+        ).exists()
     ):
         return
-    type(recurring).objects.filter(pk=recurring.pk, last_renewal_attempt=recurring.last_renewal_attempt).update(
+    RecurringUserPlan.objects.filter(pk=recurring.pk, last_renewal_attempt=recurring.last_renewal_attempt).update(
         last_renewal_attempt=instance.created
     )
 
