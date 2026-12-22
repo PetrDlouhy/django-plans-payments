@@ -351,6 +351,31 @@ def renewal_payment_unsettled(user):
     )
 
 
+@receiver(status_changed, sender=Payment)
+def reopen_renewal_slots_skipped_for_rejected_charge(sender, instance, **kwargs):
+    """Let the renewal task retry once a held renewal charge it waited for is rejected.
+
+    Slots skipped while the charge was held have recorded their attempt, so a
+    charge PayPal denies after the last slot would never be retried. Moving the
+    attempt back to the charge reopens only the slots that opened after it; the
+    retry records a new attempt, so a rejected retry reopens nothing.
+    """
+    if not (instance.status == PaymentStatus.REJECTED and instance.autorenewed_payment and instance.transaction_id):
+        return
+    user = instance.order.user
+    recurring = getattr(user.userplan, "recurring", None)
+    if (
+        recurring is None
+        or recurring.last_renewal_attempt is None
+        or recurring.last_renewal_attempt <= instance.created
+        or Payment.objects.filter(order__user=user, autorenewed_payment=True, created__gt=instance.created).exists()
+    ):
+        return
+    type(recurring).objects.filter(pk=recurring.pk, last_renewal_attempt=recurring.last_renewal_attempt).update(
+        last_renewal_attempt=instance.created
+    )
+
+
 @receiver(account_automatic_renewal)
 def renew_accounts(sender, user, *args, **kwargs):
     userplan = user.userplan

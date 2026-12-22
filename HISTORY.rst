@@ -9,7 +9,16 @@ Unreleased
   still held by the provider (a PayPal capture pending an eCheck or a risk
   review). The renewal task's next slot charged again and took the money
   twice. ``PLANS_PAYMENTS_RENEWAL_CLEARING_DAYS`` (default 21) sets how long a
-  held charge blocks renewals.
+  held charge blocks renewals. ``plans_payments.models.renewal_payment_unsettled(user)``
+  tells whether such a charge is held, for projects that offer a manual renewal
+  payment and must not charge twice either.
+* A held renewal charge counts as held whatever the provider: a PayU renewal
+  waiting for the member's 3-D Secure confirmation also blocks the later
+  renewal slots, until it is confirmed or rejected or for at most
+  ``PLANS_PAYMENTS_RENEWAL_CLEARING_DAYS``.
+* When a held renewal charge is rejected (a PayPal eCheck denied after the last
+  slot), the renewal slots skipped while it was held reopen, so the renewal
+  task retries the charge once.
 
 2.5.0 (2026-10-09)
 ++++++++++++++++++
