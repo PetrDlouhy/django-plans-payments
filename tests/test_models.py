@@ -1251,7 +1251,7 @@ class UnsettledRenewalTests(TestCase):
         self.user = baker.make("User")
         userplan = baker.make("UserPlan", user=self.user, expire=date(2027, 1, 1), active=True)
         plan_pricing = baker.make("PlanPricing", plan=userplan.plan, price=12)
-        baker.make("BillingInfo", user=self.user)
+        baker.make("BillingInfo", user=self.user, country="US")
         baker.make(
             "RecurringUserPlan",
             user_plan=userplan,
@@ -1314,3 +1314,20 @@ class UnsettledRenewalTests(TestCase):
         self.user.userplan.delete()
         self.reject_on(date(2027, 1, 5), held)
         self.assertEqual(models.Payment.objects.get(pk=held.pk).status, PaymentStatus.REJECTED)
+
+    def test_rejection_during_a_renewal_attempt_keeps_its_claim(self):
+        held = self.renew_on(date(2026, 12, 31)).get()
+        recurring = RecurringUserPlan.objects.get(user_plan__user=self.user)
+        with freeze_time(datetime(2027, 1, 2, 12, tzinfo=timezone.utc)):
+            recurring.last_renewal_attempt = datetime.now(timezone.utc)
+            recurring.save()
+            held.change_status(PaymentStatus.REJECTED)
+        recurring.refresh_from_db()
+        self.assertEqual(recurring.last_renewal_attempt, datetime(2027, 1, 2, 12, tzinfo=timezone.utc))
+
+    def test_rejection_reads_the_current_renewal_attempt(self):
+        held = self.renew_on(date(2026, 12, 31)).get()
+        held.order.user.userplan.recurring.last_renewal_attempt
+        self.renew_on(date(2027, 1, 2))
+        self.reject_on(date(2027, 1, 5), held)
+        self.assertEqual(self.renew_on(date(2027, 1, 5)).count(), 2)
