@@ -363,10 +363,11 @@ def reopen_renewal_slots_skipped_for_rejected_charge(sender, instance, **kwargs)
     if not (instance.status == PaymentStatus.REJECTED and instance.autorenewed_payment and instance.transaction_id):
         return
     user = instance.order.user
-    recurring = getattr(user.userplan, "recurring", None)
+    if not hasattr(user, "userplan") or not hasattr(user.userplan, "recurring"):
+        return
+    recurring = user.userplan.recurring
     if (
-        recurring is None
-        or recurring.last_renewal_attempt is None
+        recurring.last_renewal_attempt is None
         or recurring.last_renewal_attempt <= instance.created
         or Payment.objects.filter(order__user=user, autorenewed_payment=True, created__gt=instance.created).exists()
     ):
