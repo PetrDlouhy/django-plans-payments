@@ -1284,3 +1284,27 @@ class UnsettledRenewalTests(TestCase):
     def test_charge_held_past_the_clearing_window_is_retried(self):
         self.renew_on(date(2026, 12, 31)).update(created=datetime(2026, 12, 10, tzinfo=timezone.utc))
         self.assertEqual(self.renew_on(date(2027, 1, 1)).count(), 2)
+
+    def reject_on(self, day, payment):
+        with freeze_time(datetime.combine(day, time(9), tzinfo=timezone.utc)):
+            payment.change_status(PaymentStatus.REJECTED)
+
+    def test_charge_rejected_after_the_last_slot_is_retried(self):
+        held = self.renew_on(date(2026, 12, 31)).get()
+        self.renew_on(date(2027, 1, 1))
+        self.renew_on(date(2027, 1, 2))
+        self.reject_on(date(2027, 1, 5), held)
+        self.assertEqual(self.renew_on(date(2027, 1, 5)).count(), 2)
+
+    def test_retry_after_a_held_charge_is_rejected_is_not_repeated(self):
+        held = self.renew_on(date(2026, 12, 31)).get()
+        self.renew_on(date(2027, 1, 2))
+        self.reject_on(date(2027, 1, 5), held)
+        retry = self.renew_on(date(2027, 1, 5)).latest("pk")
+        self.reject_on(date(2027, 1, 6), retry)
+        self.assertEqual(self.renew_on(date(2027, 1, 6)).count(), 2)
+
+    def test_charge_rejected_without_a_skipped_slot_is_not_retried_after_the_last_slot(self):
+        self.renew_on(date(2027, 1, 2))
+        self.reject_on(date(2027, 1, 5), models.Payment.objects.get(order__user=self.user))
+        self.assertEqual(self.renew_on(date(2027, 1, 5)).count(), 1)
