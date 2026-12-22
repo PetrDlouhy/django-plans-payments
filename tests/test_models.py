@@ -1308,3 +1308,9 @@ class UnsettledRenewalTests(TestCase):
         self.renew_on(date(2027, 1, 2))
         self.reject_on(date(2027, 1, 5), models.Payment.objects.get(order__user=self.user))
         self.assertEqual(self.renew_on(date(2027, 1, 5)).count(), 1)
+
+    def test_rejection_after_the_user_plan_was_deleted_is_recorded(self):
+        held = self.renew_on(date(2026, 12, 31)).get()
+        self.user.userplan.delete()
+        self.reject_on(date(2027, 1, 5), held)
+        self.assertEqual(models.Payment.objects.get(pk=held.pk).status, PaymentStatus.REJECTED)
