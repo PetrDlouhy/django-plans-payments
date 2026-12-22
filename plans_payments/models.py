@@ -15,7 +15,7 @@ from payments.models import BasePayment
 from payments.signals import status_changed
 from plans.base.models import AbstractRecurringUserPlan
 from plans.contrib import get_user_language, send_template_email
-from plans.models import Order, RecurringUserPlan
+from plans.models import Order
 from plans.signals import account_automatic_renewal
 
 from .signals import renew_token_invalidated
@@ -363,12 +363,14 @@ def reopen_renewal_slots_skipped_for_rejected_charge(sender, instance, **kwargs)
     attempt back to the charge reopens only the slots that opened after it; the
     retry records a new attempt, so a rejected retry reopens nothing. An attempt
     younger than ``RENEWAL_ATTEMPT_IN_PROGRESS`` may still be charging: reopening
-    its slot would let an overlapping task run charge the same renewal again.
+    its slot would let an overlapping task run charge the same renewal again, so
+    a rejection within that hour after the last slot's skip is not retried.
     """
     if not (instance.status == PaymentStatus.REJECTED and instance.autorenewed_payment and instance.transaction_id):
         return
     user_id = instance.order.user_id
-    recurring = RecurringUserPlan.objects.filter(user_plan__user_id=user_id).first()
+    recurring_model = AbstractRecurringUserPlan.get_concrete_model()
+    recurring = recurring_model.objects.filter(user_plan__user_id=user_id).first()
     if (
         recurring is None
         or recurring.last_renewal_attempt is None
@@ -379,7 +381,7 @@ def reopen_renewal_slots_skipped_for_rejected_charge(sender, instance, **kwargs)
         ).exists()
     ):
         return
-    RecurringUserPlan.objects.filter(pk=recurring.pk, last_renewal_attempt=recurring.last_renewal_attempt).update(
+    recurring_model.objects.filter(pk=recurring.pk, last_renewal_attempt=recurring.last_renewal_attempt).update(
         last_renewal_attempt=instance.created
     )
 

@@ -1327,7 +1327,7 @@ class UnsettledRenewalTests(TestCase):
 
     def test_rejection_reads_the_current_renewal_attempt(self):
         held = self.renew_on(date(2026, 12, 31)).get()
-        held.order.user.userplan.recurring.last_renewal_attempt
+        self.assertIsNotNone(held.order.user.userplan.recurring.last_renewal_attempt)
         self.renew_on(date(2027, 1, 2))
         self.reject_on(date(2027, 1, 5), held)
         self.assertEqual(self.renew_on(date(2027, 1, 5)).count(), 2)
