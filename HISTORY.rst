@@ -3,8 +3,8 @@
 History
 -------
 
-Unreleased
-++++++++++
+2.6.0 (2026-12-23)
+++++++++++++++++++
 * An automatic renewal is skipped while the user's previous renewal charge is
   still held by the provider (a PayPal capture pending an eCheck or a risk
   review). The renewal task's next slot charged again and took the money
